@@ -1,0 +1,19 @@
+[project]
+name = "pykatex"
+version = "0.1.0"
+description = "Fast, standalone Python library for validating KaTeX equations with multi-threading support"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "quickjs>=1.19.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0.0",
+    "pytest-benchmark>=4.0.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
