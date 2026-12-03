@@ -12,6 +12,7 @@ import time
 import pytest
 
 from pykatex import (
+    BundleError,
     CheckResult,
     KaTeXError,
     KaTeXPool,
@@ -44,10 +45,24 @@ class TestVersionAndDefaults:
     def test_version_is_0_19_1(self) -> None:
         assert version() == "0.19.1"
 
-    def test_custom_katex_js_path_and_missing(self) -> None:
+    def test_custom_katex_js_path_and_missing(self, tmp_path: Path) -> None:
         assert version(katex_js=_runtime.DEFAULT_KATEX_JS) == "0.19.1"
         with pytest.raises(FileNotFoundError):
             version(katex_js="/nonexistent/katex.min.js")
+
+        bad_syntax = tmp_path / "bad_syntax.js"
+        bad_syntax.write_text("function ( {", encoding="utf-8")
+        with pytest.raises(BundleError):
+            check("x^2", katex_js=bad_syntax)
+        with pytest.raises(BundleError):
+            check_batch(["x^2", "y^2"], katex_js=bad_syntax)
+
+        wrong_bundle = tmp_path / "not_katex.js"
+        wrong_bundle.write_text("var foo = 123;", encoding="utf-8")
+        with pytest.raises(BundleError):
+            render("x^2", katex_js=wrong_bundle)
+        with pytest.raises(BundleError):
+            check("x^2", katex_js=wrong_bundle)
 
     def test_katex_defaults_match_katex_js(self) -> None:
         out = render(r"x^2")
@@ -361,6 +376,14 @@ class TestCheckAndBatch:
             results = list(pool.map(lambda e: check(e, display_mode=True), eqs))
         assert all(r.valid for r in results)
 
+    def test_check_batch_reusable_executor(self) -> None:
+        eqs = [r"x^2", r"\frac{a}{b}", r"\notacommand", r"E = mc^2"] * 8
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            r1 = check_batch(eqs, executor=pool, chunk_size=4)
+            r2 = check_batch(eqs, executor=pool, chunk_size=4, parse_only=True)
+        assert [r.valid for r in r1] == [True, True, False, True] * 8
+        assert [r.valid for r in r2] == [True, True, False, True] * 8
+
     def test_multiprocessing_spawn_and_fork_safety(self) -> None:
         assert check("x^2").valid
         ctx = multiprocessing.get_context("spawn")
@@ -371,8 +394,10 @@ class TestCheckAndBatch:
         if "fork" in multiprocessing.get_all_start_methods() and sys.platform != "win32":
             fork_ctx = multiprocessing.get_context("fork")
             q: multiprocessing.Queue = fork_ctx.Queue()
-            p = fork_ctx.Process(target=_fork_worker, args=(q,))
-            p.start()
+            # Hold _source_lock across fork to verify at-fork resets it in the child
+            with _runtime._source_lock:
+                p = fork_ctx.Process(target=_fork_worker, args=(q,))
+                p.start()
             p.join(timeout=10)
             assert p.exitcode == 0
             valid, slot_count = q.get(timeout=5)

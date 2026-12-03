@@ -74,7 +74,7 @@ _MATHML_INNER_RE = re.compile(
     re.I,
 )
 _ENV_OPEN_RE = re.compile(r"\\begin\{(?P<name>[A-Za-z]+\*?)\}")
-_BLANK_LINE_RE = re.compile(r"\n[ \t]*\n")
+_BLANK_LINE_RE = re.compile(r"\r?\n[ \t]*\r?\n")
 _FENCE_OPEN_RE = re.compile(r"([ \t]{0,3})(`{3,}|~{3,})")
 
 
@@ -139,8 +139,10 @@ def _scan_open_tag(s: str, pos: int) -> tuple[int, str, bool] | None:
 def _is_display_math_tag(attrs: str) -> bool:
     for m in _HTML_ATTR_RE.finditer(attrs):
         if m.group(1).lower() == "display":
-            val = m.group(2) if m.group(2) is not None else (
-                m.group(3) if m.group(3) is not None else m.group(4)
+            val = (
+                m.group(2)
+                if m.group(2) is not None
+                else (m.group(3) if m.group(3) is not None else m.group(4))
             )
             return val is None or val.lower() == "block"
     return False
@@ -153,8 +155,8 @@ def _is_mathml_body(body: str) -> bool:
 
 def _match_math_tag(
     s: str, pos: int, no_close: set[str]
-) -> tuple[int, str, bool] | tuple[int, None, bool] | None:
-    """Match ``<math ...>...</math>`` handling self-closing and nested ``<math>``."""
+) -> tuple[int, str | None, bool] | None:
+    """Match ``<math ...>...</math>`` handling self-closing, comments, and nesting."""
     opened = _scan_open_tag(s, pos)
     if opened is None:
         return None
@@ -171,7 +173,15 @@ def _match_math_tag(
         if close_m is None:
             no_close.add("math_tag")
             return None
+        comment_pos = s.find("<!--", i, close_m.start())
         open_m = _MATH_OPEN_RE.search(s, i, close_m.start())
+        if comment_pos >= 0 and (open_m is None or comment_pos < open_m.start()):
+            comment_end = s.find("-->", comment_pos + 4)
+            if comment_end < 0:
+                no_close.add("math_tag")
+                return None
+            i = comment_end + 3
+            continue
         if open_m is not None:
             inner = _scan_open_tag(s, open_m.start())
             if inner is not None:
@@ -187,14 +197,57 @@ def _match_math_tag(
     return None
 
 
-def _match_dollar(s: str, pos: int) -> tuple[int, str] | None:
+def _skip_inline_code(s: str, pos: int, no_close: set[str]) -> int | None:
+    """Skip a CommonMark inline code span starting at ``pos``."""
+    n = len(s)
+    j = pos
+    while j < n and s[j] == "`":
+        j += 1
+    ticks = j - pos
+    key = f"code:{ticks}"
+    if key in no_close:
+        return None
+    i = j
+    while i < n:
+        k = s.find("`", i)
+        if k < 0:
+            no_close.add(key)
+            return None
+        end = k
+        while end < n and s[end] == "`":
+            end += 1
+        if end - k == ticks:
+            return end
+        i = end
+    no_close.add(key)
+    return None
+
+
+def _match_dollar(
+    s: str, pos: int, skip_code: bool, no_close: set[str]
+) -> tuple[int, str] | None:
     """Match an inline ``$...$`` span starting at ``pos`` using currency-safe rules."""
     n = len(s)
     if pos + 1 >= n or s[pos + 1] in (" ", "\t", "\n", "\r", "$"):
         return None
-    j = _find_unescaped(s, "$", pos + 1)
-    if j < 0:
-        return None
+    cur = pos + 1
+    while True:
+        j = _find_unescaped(s, "$", cur)
+        if j < 0:
+            return None
+        if skip_code:
+            tick = _find_unescaped(s, "`", cur)
+            if 0 <= tick < j:
+                code_end = _skip_inline_code(s, tick, no_close)
+                if code_end is not None:
+                    cur = code_end
+                    continue
+                end_ticks = tick
+                while end_ticks < n and s[end_ticks] == "`":
+                    end_ticks += 1
+                cur = end_ticks
+                continue
+        break
     if j + 1 < n and s[j + 1] == "$":
         return None
     if s[j - 1] in (" ", "\t", "\n", "\r"):
@@ -250,33 +303,12 @@ def _skip_fenced_code(s: str, pos: int) -> int | None:
         return len(s)
     if ch == "`" and "`" in s[m.end() : nl]:
         return None
-    close_re = re.compile(rf"^[ \t]{{0,3}}{re.escape(ch)}{{{count},}}[ \t]*$", re.M)
+    close_re = re.compile(rf"^[ \t]{{0,3}}{re.escape(ch)}{{{count},}}[ \t]*\r?$", re.M)
     close_m = close_re.search(s, nl + 1)
     if close_m is None:
         return len(s)
     end_nl = s.find("\n", close_m.end())
     return len(s) if end_nl < 0 else end_nl + 1
-
-
-def _skip_inline_code(s: str, pos: int) -> int | None:
-    """Skip a CommonMark inline code span starting at ``pos``."""
-    n = len(s)
-    j = pos
-    while j < n and s[j] == "`":
-        j += 1
-    ticks = j - pos
-    i = j
-    while i < n:
-        k = s.find("`", i)
-        if k < 0:
-            return None
-        end = k
-        while end < n and s[end] == "`":
-            end += 1
-        if end - k == ticks:
-            return end
-        i = end
-    return None
 
 
 def extract(
@@ -323,7 +355,7 @@ def extract(
                     i = end
                     continue
             if ch == "`":
-                end = _skip_inline_code(text, i)
+                end = _skip_inline_code(text, i, no_close)
                 if end is not None:
                     i = end
                     continue
@@ -331,54 +363,20 @@ def extract(
                     i += 1
                 continue
 
-        if ch == "<":
-            if text.startswith("<!--", i):
-                end = text.find("-->", i + 4)
-                i = n if end < 0 else end + 3
+        if ch == "\\":
+            # Note: consume full backslash runs in O(run) so long runs never
+            # trigger O(N^2) lookbacks. Even pairs are literal `\\`; an odd run
+            # leaves only the final backslash active for `\[`, `\(`, `\begin`,
+            # or escaping the following `$` / `` ` ``.
+            end_bs = i + 1
+            while end_bs < n and text[end_bs] == "\\":
+                end_bs += 1
+            if ((end_bs - i) & 1) == 0:
+                i = end_bs
                 continue
-            if _MATH_OPEN_RE.match(text, i) is not None:
-                matched = _match_math_tag(text, i, no_close)
-                if matched is not None:
-                    stop, body, display = matched
-                    if body is not None and not (skip_mathml and _is_mathml_body(body)):
-                        tex = _html.unescape(body).strip() if unescape_html else body.strip()
-                        if tex:
-                            out.append(Span(tex, display, "math_tag", i, stop))
-                    i = stop
-                    continue
-
-        if ch == "$" and not _escaped(text, i):
-            run = 1
-            while i + run < n and text[i + run] == "$":
-                run += 1
-            if run >= 3:
-                # Note: runs of 3+ `$` are not standard math delimiters.
-                i += run
-                continue
-            if run == 2:
-                if "double_dollar" not in no_close:
-                    end = _find_unescaped(text, "$$", i + 2)
-                    if end >= 0:
-                        tex = text[i + 2 : end].strip()
-                        if tex:
-                            out.append(Span(tex, True, "double_dollar", i, end + 2))
-                        i = end + 2
-                        continue
-                    no_close.add("double_dollar")
-                # Note: advance past both `$` so an unclosed `$$` never falls
-                # through and parses its second `$` as inline math.
-                i += 2
-                continue
-            matched_dollar = _match_dollar(text, i)
-            if matched_dollar is not None:
-                stop, body = matched_dollar
-                tex = body.strip()
-                if tex:
-                    out.append(Span(tex, False, "dollar", i, stop))
-                i = stop
-                continue
-
-        if ch == "\\" and not _escaped(text, i) and i + 1 < n:
+            i = end_bs - 1
+            if i + 1 >= n:
+                break
             nxt = text[i + 1]
             if nxt == "[":
                 if "bracket" not in no_close:
@@ -414,6 +412,58 @@ def extract(
                         continue
                     i = m.end()
                     continue
+            if nxt in ("$", "`"):
+                i += 2
+                continue
+            i += 1
+            continue
+
+        if ch == "<":
+            if text.startswith("<!--", i):
+                end = text.find("-->", i + 4)
+                i = n if end < 0 else end + 3
+                continue
+            if _MATH_OPEN_RE.match(text, i) is not None:
+                matched = _match_math_tag(text, i, no_close)
+                if matched is not None:
+                    stop, body, display = matched
+                    if body is not None and not (skip_mathml and _is_mathml_body(body)):
+                        tex = _html.unescape(body).strip() if unescape_html else body.strip()
+                        if tex:
+                            out.append(Span(tex, display, "math_tag", i, stop))
+                    i = stop
+                    continue
+
+        if ch == "$":
+            run = 1
+            while i + run < n and text[i + run] == "$":
+                run += 1
+            if run >= 3:
+                # Note: runs of 3+ `$` are not standard math delimiters.
+                i += run
+                continue
+            if run == 2:
+                if "double_dollar" not in no_close:
+                    end = _find_unescaped(text, "$$", i + 2)
+                    if end >= 0:
+                        tex = text[i + 2 : end].strip()
+                        if tex:
+                            out.append(Span(tex, True, "double_dollar", i, end + 2))
+                        i = end + 2
+                        continue
+                    no_close.add("double_dollar")
+                # Note: advance past both `$` so an unclosed `$$` never falls
+                # through and parses its second `$` as inline math.
+                i += 2
+                continue
+            matched_dollar = _match_dollar(text, i, skip_code, no_close)
+            if matched_dollar is not None:
+                stop, body = matched_dollar
+                tex = body.strip()
+                if tex:
+                    out.append(Span(tex, False, "dollar", i, stop))
+                i = stop
+                continue
 
         i += 1
 

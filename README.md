@@ -10,13 +10,12 @@ Standalone Python wrapper for KaTeX via QuickJS (`quickjs-ng`), with no Node.js 
 - Returns parsed KaTeX AST nodes via `parse()` (`katex.__parse`);
 - Scales across CPU cores with one thread-local QuickJS context per worker thread;
 - Enforces per-call time, memory, and stack limits so pathological inputs cannot crash workers; and
-- Includes a decoupled, pure-Python `pykatex.extract` module for pulling math spans out of Markdown, prose, and HTML without loading QuickJS.
+- Includes a decoupled, pure-Python `extract` helper for pulling math spans out of Markdown, prose, and HTML without loading QuickJS.
 
 ## Quick Start
 
 ```python
 import pykatex
-from pykatex.extract import extract
 
 # Render to HTML and/or MathML (KaTeX defaults: display_mode=False, output="htmlAndMathml")
 mathml = pykatex.render(r"\frac{a}{b}", output="mathml", display_mode=True)
@@ -37,7 +36,7 @@ r = pykatex.check(r"\frac{a}{b}")
 results = pykatex.check_batch([r"x^2", r"\badcmd"], parse_only=True, workers=4)
 
 # Extract math spans from mixed text or HTML (pure Python, no JS loaded)
-spans = extract(r'<p>Inline <math>x &lt; y</math> and $$E = mc^2$$</p>')
+spans = pykatex.extract(r'<p>Inline <math>x &lt; y</math> and $$E = mc^2$$</p>')
 ```
 
 ## API
@@ -45,9 +44,9 @@ spans = extract(r'<p>Inline <math>x &lt; y</math> and $$E = mc^2$$</p>')
 - `render(tex, *, options=None, limits=None, katex_js=None, include_warnings=False, **option_kwargs) -> str | RenderResult`;
 - `parse(tex, *, options=None, limits=None, katex_js=None, **option_kwargs) -> list[dict]`;
 - `check(tex, *, parse_only=False, options=None, limits=None, katex_js=None, **option_kwargs) -> CheckResult`;
-- `check_batch(equations, *, parse_only=False, workers=1, chunk_size=None, options=None, limits=None, katex_js=None, **option_kwargs) -> list[CheckResult]`;
+- `check_batch(equations, *, parse_only=False, workers=1, chunk_size=None, executor=None, options=None, limits=None, katex_js=None, **option_kwargs) -> list[CheckResult]`;
 - `version(*, katex_js=None) -> str`;
-- `extract(text, *, unescape_html=True, include_environments=True, skip_mathml=True) -> list[Span]`; and
+- `extract(text, *, unescape_html=True, include_environments=True, skip_mathml=True, skip_code=True) -> list[Span]`; and
 - Legacy compatibility wrappers (`validate`, `validate_batch`, `render_to_string`, `KaTeXValidator`, `KaTeXPool`, `ValidationResult`) remain exported for existing callers.
 
 ## Testing and Benchmarks

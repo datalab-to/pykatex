@@ -1,4 +1,4 @@
-"""Tests for pure-Python math extraction in pykatex.extract."""
+"""Tests for pure-Python math extraction in pykatex._extract (exported as pykatex.extract)."""
 
 from __future__ import annotations
 
@@ -8,14 +8,18 @@ import time
 
 import pytest
 
-from pykatex.extract import Span, extract
+import pykatex
+from pykatex import Span, extract
 
 
-def test_extract_does_not_import_quickjs() -> None:
+def test_extract_does_not_import_quickjs_and_is_not_shadowed() -> None:
+    assert callable(pykatex.extract)
+    assert pykatex.extract is extract
     code = (
-        "import sys; from pykatex.extract import extract; "
+        "import sys, pykatex; "
         "assert 'quickjs' not in sys.modules and '_quickjs' not in sys.modules; "
-        "assert len(extract('$x^2$')) == 1"
+        "assert len(pykatex.extract('$x^2$')) == 1; "
+        "assert 'quickjs' not in sys.modules and '_quickjs' not in sys.modules"
     )
     proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert proc.returncode == 0, proc.stderr
@@ -42,11 +46,13 @@ def test_math_tag_edge_cases() -> None:
         '<math />'
         '<math data-display="block" title="display this">a</math >'
         '<math title="a > b" display="block">b</math>'
+        '<math>x<!-- </math> -->+y</math>'
     )
     spans = extract(html)
     assert [(s.tex, s.display, s.kind) for s in spans] == [
         ("a", False, "math_tag"),
         ("b", True, "math_tag"),
+        ("x<!-- </math> -->+y", False, "math_tag"),
     ]
 
 
@@ -68,6 +74,7 @@ def test_dollar_and_double_dollar_and_currency() -> None:
     text = (
         "It costs $5 or $10 total, and $x + y = z$ holds.\n"
         "The price is ($5.00), ($a = 1$) or $5$.\n"
+        "Price $5 and `$HOME`.\n"
         "Also $\\$5 + x$ and display:\n"
         "$$\\int_0^1 x^2\\,dx$$\n"
         "And escaped \\$not math\\$ or $ not math $."
@@ -80,6 +87,24 @@ def test_dollar_and_double_dollar_and_currency() -> None:
         (r"\$5 + x", False, "dollar"),
         (r"\int_0^1 x^2\,dx", True, "double_dollar"),
     ]
+
+
+def test_crlf_fenced_code_and_blank_lines() -> None:
+    fenced = "```\r\ncode\r\n```\r\nThen $x^2$ here"
+    spans = extract(fenced)
+    assert [(s.tex, s.display, s.kind) for s in spans] == [("x^2", False, "dollar")]
+    assert fenced[spans[0].start : spans[0].end] == "$x^2$"
+
+    # CRLF paragraph break must stop an inline $...$ span
+    para = "Price $5\r\n\r\nThen $x^2$ here"
+    spans2 = extract(para)
+    assert [(s.tex, s.display) for s in spans2] == [("x^2", False)]
+
+
+def test_escaped_backtick_does_not_open_inline_code() -> None:
+    text = r"Literal \` backtick then $x^2$ and `code $y^2$` then $z^2$"
+    spans = extract(text)
+    assert [(s.tex, s.display) for s in spans] == [("x^2", False), ("z^2", False)]
 
 
 def test_unclosed_double_dollar_and_triple_dollar() -> None:
@@ -144,8 +169,15 @@ def test_bare_environments_not_duplicated_inside_delimiters() -> None:
     assert len(extract(text, include_environments=False)) == 1
 
 
-def test_linear_time_on_repeated_unclosed_delimiters() -> None:
-    evil = (r"\( " * 5000) + (r"\[ " * 5000) + ("$$ " * 5000) + ("<math> " * 5000)
+def test_linear_time_on_adversarial_inputs() -> None:
+    evil = (
+        (r"\( " * 5000)
+        + (r"\[ " * 5000)
+        + ("$$ " * 5000)
+        + ("<math> " * 5000)
+        + ("\\" * 30_000)
+        + ("` " * 10_000)
+    )
     t0 = time.perf_counter()
     assert extract(evil) == []
     assert time.perf_counter() - t0 < 0.5

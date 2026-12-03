@@ -10,7 +10,7 @@ cores without sharing mutable JS state.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Executor, ThreadPoolExecutor
 from dataclasses import dataclass, replace
 import math
 from pathlib import Path
@@ -18,6 +18,7 @@ from typing import Any, Literal, overload
 
 from pykatex import _runtime
 
+BundleError = _runtime.BundleError
 Limits = _runtime.Limits
 DEFAULT_LIMITS = _runtime.DEFAULT_LIMITS
 
@@ -549,6 +550,7 @@ def check_batch(
     parse_only: bool = False,
     workers: int = 1,
     chunk_size: int | None = None,
+    executor: Executor | None = None,
     options: Options | None = None,
     limits: Limits | None = None,
     katex_js: Path | str | None = None,
@@ -565,22 +567,29 @@ def check_batch(
     """Validate many equations in order, optionally across worker threads.
 
     Each worker thread uses its own QuickJS context and releases the GIL during
-    JS evaluation, giving genuine multi-core scaling when ``workers > 1``.
+    JS evaluation, giving genuine multi-core scaling when ``workers > 1`` or
+    when a shared ``executor`` is provided. Creating a fresh pool per call loads
+    KaTeX once per worker (~12 ms each), so for repeated small batches prefer
+    ``workers=1`` or pass a reusable ``ThreadPoolExecutor`` via ``executor``.
+
     When ``parse_only=True``, KaTeX skips HTML/MathML tree building (~4x faster)
     and omits build-phase warnings (such as ``symbolNotInFont``) and rare
     builder-only errors.
 
-    If a chunk triggers a QuickJS timeout or memory limit, that chunk falls back
-    to per-equation checks with exact ``limits`` so healthy equations still
-    succeed.
+    ``limits.time_limit_ms`` applies to each chunk (with a capped cumulative
+    budget) rather than each equation individually, and QuickJS measures CPU
+    time process-wide across threads. If a chunk aborts, it falls back to
+    per-equation checks with exact ``limits`` so healthy equations still pass.
 
     Args:
         equations: Iterable of LaTeX equation strings (not a bare ``str``).
         parse_only: Use ``katex.__parse`` instead of full rendering.
-        workers: Number of worker threads (>= 1).
+        workers: Number of worker threads (>= 1) when ``executor`` is None.
         chunk_size: Equations per JS bridge call (defaults to balanced chunks).
+        executor: Optional reusable ``Executor`` (e.g. ``ThreadPoolExecutor``)
+            to avoid re-initializing worker QuickJS contexts across calls.
         options: Base ``Options``; keyword arguments override fields.
-        limits: Per-equation QuickJS safety bounds.
+        limits: QuickJS safety bounds.
         katex_js: Optional path to a custom ``katex.min.js`` bundle.
 
     Returns:
@@ -618,19 +627,34 @@ def check_batch(
     katex_path = _as_path(katex_js)
 
     n = len(eqs)
+    pool_workers = (
+        getattr(executor, "_max_workers", None) or max(workers, 2)
+        if executor is not None
+        else workers
+    )
     if chunk_size is None:
-        if workers == 1:
+        if pool_workers == 1:
             size = _DEFAULT_CHUNK_SIZE
         else:
-            size = max(1, min(_DEFAULT_CHUNK_SIZE, math.ceil(n / (workers * 2))))
+            size = max(1, min(_DEFAULT_CHUNK_SIZE, math.ceil(n / (pool_workers * 2))))
     else:
         size = chunk_size
 
     chunks = [eqs[i : i + size] for i in range(0, n, size)]
-    if workers == 1 or len(chunks) == 1:
+    if (executor is None and workers == 1) or len(chunks) == 1:
         out: list[CheckResult] = []
         for ch in chunks:
             out.extend(_check_chunk(ch, parse_only, opts, js_opts, limits, katex_path))
+        return out
+
+    if executor is not None:
+        futures = [
+            executor.submit(_check_chunk, ch, parse_only, opts, js_opts, limits, katex_path)
+            for ch in chunks
+        ]
+        out = []
+        for fut in futures:
+            out.extend(fut.result())
         return out
 
     n_workers = min(workers, len(chunks))

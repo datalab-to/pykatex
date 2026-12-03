@@ -2,15 +2,15 @@
 
 Each thread owns at most one ``quickjs.Context`` per ``(katex_js, mhchem)``
 key. Contexts are created lazily with generous initialization bounds, tracked
-by process ID so ``os.fork()`` evicts parent contexts immediately, and discarded
-automatically if a per-call timeout, memory limit, or engine abort occurs.
+by process ID and ``os.register_at_fork`` so ``os.fork()`` evicts inherited
+contexts and replaces module locks, and discarded automatically if a per-call
+timeout, memory limit, or engine abort occurs.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 import json
-import math
 import os
 from pathlib import Path
 import threading
@@ -154,7 +154,13 @@ def _check_positive_int(name: str, value: Any) -> None:
 
 @dataclass(frozen=True, slots=True)
 class Limits:
-    """Per-call QuickJS safety bounds against pathological inputs."""
+    """Per-call QuickJS safety bounds against pathological inputs.
+
+    Note that QuickJS measures ``time_limit_ms`` as process-wide CPU time rather
+    than per-thread time, so concurrent threads running KaTeX share the same CPU
+    clock. In ``check_batch``, ``time_limit_ms`` bounds each chunk (with a
+    capped cumulative budget) before falling back to per-equation checks.
+    """
 
     time_limit_ms: int = 5000
     memory_limit_mb: int = 64
@@ -172,8 +178,12 @@ DEFAULT_LIMITS = Limits()
 _INIT_LIMITS = Limits(time_limit_ms=30_000, memory_limit_mb=128, max_stack_kb=1024)
 
 
+class BundleError(RuntimeError):
+    """Raised when a KaTeX JavaScript bundle fails to load or initialize."""
+
+
 class RuntimeFailure(RuntimeError):
-    """Raised when QuickJS aborts execution (timeout, OOM, or stack limit)."""
+    """Raised when QuickJS aborts a call (timeout, OOM, or stack limit)."""
 
 
 class _Slot:
@@ -190,6 +200,19 @@ _local = threading.local()
 _source_cache: dict[tuple[Path, int, int], str] = {}
 _source_lock = threading.Lock()
 _MAX_SOURCE_CACHE = 32
+
+
+def _after_fork() -> None:
+    """Reset module locks, caches, and thread-local contexts in a forked child."""
+    global _source_lock
+    _source_lock = threading.Lock()
+    _source_cache.clear()
+    _local.slots = {}
+    _local.pid = os.getpid()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_after_fork)
 
 
 def _read_js(resolved: Path) -> str:
@@ -219,7 +242,6 @@ def _slots() -> dict[tuple[Path, bool], _Slot]:
     pid = os.getpid()
     slots: dict[tuple[Path, bool], _Slot] | None = getattr(_local, "slots", None)
     if slots is None or getattr(_local, "pid", None) != pid:
-        # Note: clear parent-process contexts after os.fork() rather than leaking them.
         slots = {}
         _local.slots = slots
         _local.pid = pid
@@ -233,16 +255,33 @@ def _slot(resolved: Path, mhchem: bool) -> _Slot:
     if slot is not None:
         return slot
 
+    katex_src = _read_js(resolved)
+    mhchem_src = _read_js(DEFAULT_MHCHEM_JS.resolve()) if mhchem else None
+
     import quickjs
 
-    ctx = quickjs.Context()
-    _apply_limits(ctx, _INIT_LIMITS)
-    ctx.eval(_read_js(resolved))
-    if mhchem:
-        ctx.eval(_read_js(DEFAULT_MHCHEM_JS.resolve()))
-    ctx.eval(_JS_BRIDGE)
-    ver = str(ctx.eval("katex.version"))
-    entry = ctx.get("__pykatex_call")
+    try:
+        ctx = quickjs.Context()
+        _apply_limits(ctx, _INIT_LIMITS)
+        ctx.eval(katex_src)
+        if mhchem_src is not None:
+            ctx.eval(mhchem_src)
+        ctx.eval(_JS_BRIDGE)
+        if not ctx.eval(
+            "typeof katex === 'object' && katex !== null "
+            "&& typeof katex.renderToString === 'function' "
+            "&& typeof katex.__parse === 'function'"
+        ):
+            raise BundleError(
+                f"bundle at {resolved} did not expose katex.renderToString and katex.__parse"
+            )
+        ver = str(ctx.eval("katex.version"))
+        entry = ctx.get("__pykatex_call")
+    except BundleError:
+        raise
+    except Exception as exc:
+        raise BundleError(f"failed to initialize KaTeX bundle at {resolved}: {exc}") from None
+
     slot = _Slot(ctx, entry, _INIT_LIMITS, ver)
     slots[key] = slot
     return slot
@@ -268,14 +307,14 @@ def call(
     # Note: ensure_ascii=True safely escapes lone Unicode surrogates (e.g. \ud800)
     # for QuickJS's UTF-8 bridge, and allow_nan=False rejects non-standard JSON.
     encoded = json.dumps(payload, ensure_ascii=True, allow_nan=False)
+    # Note: initialize outside the RuntimeFailure handler so bad custom bundles
+    # raise BundleError/FileNotFoundError instead of being masked as invalid TeX.
+    slot = _slot(resolved, mhchem=mhchem)
     try:
-        slot = _slot(resolved, mhchem=mhchem)
         if slot.limits != lim:
             _apply_limits(slot.ctx, lim)
             slot.limits = lim
         raw = slot.entry(encoded)
-    except (FileNotFoundError, OSError):
-        raise
     except Exception as exc:
         # Note: drop the context on any engine-level abort (timeout, OOM, stack)
         # so the next call on this thread starts with a clean JS heap.
