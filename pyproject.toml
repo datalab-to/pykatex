@@ -1,11 +1,11 @@
 [project]
 name = "pykatex"
-version = "0.1.0"
-description = "Fast, standalone Python library for validating KaTeX equations with multi-threading support"
+version = "0.2.0"
+description = "Fast, standalone Python wrapper for KaTeX via QuickJS"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
-    "quickjs>=1.19.0",
+    "quickjs-ng>=0.18.0",
 ]
 
 [project.optional-dependencies]
