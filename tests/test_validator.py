@@ -16,7 +16,7 @@ from pykatex import (
     render_to_string,
     ValidationResult,
 )
-from pykatex.test_equations import (
+from tests.equations import (
     VALID_EQUATIONS,
     INVALID_EQUATIONS,
     get_all_valid_equations,

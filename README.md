@@ -1,161 +1,57 @@
 # PyKaTeX
 
-Fast, standalone Python library for validating KaTeX equations.
+Standalone Python wrapper for KaTeX via QuickJS (`quickjs-ng`), with no Node.js or npm dependency.
 
 ## Features
 
-- **Strict KaTeX Conformance**: Uses the actual KaTeX JavaScript library via QuickJS for 100% compatibility with KaTeX
-- **High Performance**: Up to 15,000+ equations/second with fast mode
-- **Batch Validation**: Efficiently validate many equations at once
-- **Fast Mode**: Parse-only validation (skips HTML generation) for maximum throughput
-- **Detailed Error Messages**: Get the exact KaTeX error for invalid equations
-- **Render to HTML**: Generate HTML output for valid equations
-
-## Installation
-
-```bash
-pip install quickjs  # Required dependency
-pip install -e .     # Install pykatex
-```
-
-Or just install quickjs and add the pykatex directory to your Python path.
+- Bundles KaTeX 0.19.1 (`katex.min.js`) and the `mhchem` chemistry extension (`\ce{...}`, `\pu{...}`);
+- Exposes KaTeX's options (`display_mode`, `output`, `strict`, `trust`, `macros`, `throw_on_error`, `error_color`, `max_size`, `max_expand`, `leqno`, `fleqn`, `min_rule_thickness`, `color_is_text_color`) with KaTeX's own defaults;
+- Captures `strict` mode warnings as structured `KaTeXWarning(code, message)` values;
+- Returns parsed KaTeX AST nodes via `parse()` (`katex.__parse`);
+- Scales across CPU cores with one thread-local QuickJS context per worker thread;
+- Enforces per-call time, memory, and stack limits so pathological inputs cannot crash workers; and
+- Includes a decoupled, pure-Python `extract` helper for pulling math spans out of Markdown, prose, and HTML without loading QuickJS.
 
 ## Quick Start
 
 ```python
-from pykatex import validate, validate_batch, render_to_string
+import pykatex
 
-# Simple validation
-is_valid, error = validate("E = mc^2")
-print(f"Valid: {is_valid}")  # True
+# Render to HTML and/or MathML (KaTeX defaults: display_mode=False, output="htmlAndMathml")
+mathml = pykatex.render(r"\frac{a}{b}", output="mathml", display_mode=True)
 
-# Check invalid equation
-is_valid, error = validate("\\unknownCommand")
-print(f"Valid: {is_valid}, Error: {error}")  # False, with error message
+# Render and capture strict-mode warnings
+res = pykatex.render(r"\htmlId{x}{a}", include_warnings=True, strict="warn")
+print(res.output, res.warnings)
 
-# Batch validation
-results = validate_batch(["x^2", "\\frac{a}{b}", "\\sin x"])
-for r in results:
-    print(f"{r.equation}: {'valid' if r.valid else r.error}")
+# Custom macros and mhchem chemistry extension
+chem = pykatex.render(r"\ce{H2O}", output="mathml", mhchem=True)
+custom = pykatex.render(r"\R \coloneq \vect{x}", macros={r"\R": r"\mathbb{R}", r"\coloneq": r"\coloneqq", r"\vect": r"\mathbf{#1}"})
 
-# Render to HTML
-html = render_to_string("E = mc^2", display_mode=True)
+# Parse into plain Python AST dicts
+ast = pykatex.parse(r"x^2 + 1")
+
+# Validate single or batched equations (with multi-thread scaling)
+r = pykatex.check(r"\frac{a}{b}")
+results = pykatex.check_batch([r"x^2", r"\badcmd"], parse_only=True, workers=4)
+
+# Extract math spans from mixed text or HTML (pure Python, no JS loaded)
+spans = pykatex.extract(r'<p>Inline <math>x &lt; y</math> and $$E = mc^2$$</p>')
 ```
 
-## API Reference
+## API
 
-### Functions
+- `render(tex, *, options=None, limits=None, katex_js=None, include_warnings=False, **option_kwargs) -> str | RenderResult`;
+- `parse(tex, *, options=None, limits=None, katex_js=None, **option_kwargs) -> list[dict]`;
+- `check(tex, *, parse_only=False, options=None, limits=None, katex_js=None, **option_kwargs) -> CheckResult`;
+- `check_batch(equations, *, parse_only=False, workers=1, chunk_size=None, executor=None, options=None, limits=None, katex_js=None, **option_kwargs) -> list[CheckResult]`;
+- `version(*, katex_js=None) -> str`;
+- `extract(text, *, unescape_html=True, include_environments=True, skip_mathml=True, skip_code=True) -> list[Span]`; and
+- Legacy compatibility wrappers (`validate`, `validate_batch`, `render_to_string`, `KaTeXValidator`, `KaTeXPool`, `ValidationResult`) remain exported for existing callers.
 
-#### `validate(equation, display_mode=True) -> (bool, str | None)`
-
-Validate a single equation. Returns a tuple of (is_valid, error_message).
-
-```python
-is_valid, error = validate("x^2")
-```
-
-#### `validate_batch(equations, display_mode=True, fast=False) -> list[ValidationResult]`
-
-Validate multiple equations efficiently.
-
-```python
-# Standard batch validation
-results = validate_batch(["x^2", "y^2"])
-for r in results:
-    print(r.equation, r.valid, r.error)
-
-# Fast mode (parse-only, ~4x faster, recommended for validation-only use cases)
-results = validate_batch(equations, fast=True)
-```
-
-#### `render_to_string(equation, display_mode=True, output="html", throw_on_error=True) -> str`
-
-Render an equation to HTML.
-
-```python
-html = render_to_string("E = mc^2")
-```
-
-### Classes
-
-#### `KaTeXValidator`
-
-Thread-safe validator instance. Each instance has its own QuickJS runtime.
-
-```python
-from pykatex import KaTeXValidator
-
-validator = KaTeXValidator(
-    time_limit_ms=5000,    # JS execution timeout
-    memory_limit_mb=64,    # JS memory limit
-)
-
-result = validator.validate("x^2", display_mode=True, return_html=False)
-results = validator.validate_batch(["x^2", "y^2"])
-html = validator.render_to_string("x^2")
-is_valid = validator.is_valid("x^2")
-```
-
-#### `ValidationResult`
-
-Dataclass returned by validation methods.
-
-```python
-@dataclass
-class ValidationResult:
-    equation: str        # The input equation
-    valid: bool          # Whether it's valid
-    error: str | None    # Error message if invalid
-    html: str | None     # HTML output if requested
-```
-
-## Performance
-
-Run the benchmark script to measure throughput:
+## Testing and Benchmarks
 
 ```bash
-python benchmark.py --equations 2000 --iterations 3
+uv run --extra dev pytest -v
+uv run python benchmark.py --equations 2000 --workers 4
 ```
-
-Typical results:
-- Sequential validation: ~2,000 equations/second
-- Batch validation: ~4,000 equations/second
-- **Fast batch validation: ~15,000 equations/second** (recommended)
-
-**Recommendation**: Use `validate_batch(equations, fast=True)` for maximum throughput when you only need validation (not HTML output). This is 4x faster than regular batch and 8x faster than sequential.
-
-## Thread Safety
-
-- `KaTeXValidator` instances are thread-safe (uses internal locking)
-- Module-level functions (`validate`, `validate_batch`, `render_to_string`) use thread-local validators
-
-## Testing
-
-```bash
-# Run all tests
-pytest tests/ -v
-
-# Run with coverage
-pytest tests/ -v --cov=pykatex
-
-# Run performance tests
-pytest tests/test_validator.py::TestPerformance -v -s
-```
-
-## How It Works
-
-1. **QuickJS Runtime**: Uses the `quickjs` Python package to embed a JavaScript engine
-2. **KaTeX Bundle**: Loads the actual KaTeX JavaScript library (`katex.min.js`)
-3. **Thread Isolation**: Each thread gets its own JS runtime (QuickJS is thread-hostile)
-4. **JSON Bridge**: Equations and options are passed via JSON for safe escaping
-
-## Limitations
-
-- Requires the `quickjs` Python package
-- Each validator instance uses ~50-100MB of memory for the JS runtime
-- The `macros` KaTeX option is not yet supported
-- The `strict` option only supports boolean values
-
-## License
-
-MIT License
