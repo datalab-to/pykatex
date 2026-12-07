@@ -1,0 +1,77 @@
+# Merging a version bump to master is the release. When the version has no tag:
+#   1. plan: CHANGELOG.md must have a section for it (its notes become the GitHub release notes);
+#   2. build: test, then build the package to check it builds at that version;
+#   3. finish: create the v<version> tag at this commit and the GitHub release, with the
+#      changelog notes followed by a list of the pull requests merged since the last release.
+# Any other push is a no-op, and manual runs work only on master.
+#
+# pykatex isn't on PyPI (the name belongs to another project), so nothing is uploaded; install
+# from a tag with `pip install git+https://github.com/datalab-to/pykatex@v<version>`.
+#
+# From datalab-to/.github's workflow-templates/release.yml, without the publish job; the plan and
+# finish steps are shared. The version comes from pyproject.toml.
+name: Release
+
+on:
+  push:
+    branches: [master]
+    paths: [pyproject.toml, CHANGELOG.md]
+  workflow_dispatch:
+
+permissions: {}
+
+# Queue every release; by default a newer pending run would cancel an older one.
+concurrency:
+  group: release
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  plan:
+    uses: datalab-to/.github/.github/workflows/release-plan.yml@f61a818e5c8273381691bb8532f19f42749c0027
+    permissions:
+      contents: read
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+
+      - name: Install and test
+        run: |
+          uv python install 3.10
+          uv sync --frozen --extra dev
+          uv run pytest
+
+      - name: Build
+        run: uv build
+
+      - name: Check the built version
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          ls -l dist
+          for f in dist/*; do
+            case "$(basename "$f")" in
+              *-"$VERSION"-*.whl|*-"$VERSION".tar.gz) ;;
+              *) echo "::error::$(basename "$f") is not version $VERSION" >&2; exit 1 ;;
+            esac
+          done
+
+  finish:
+    needs: [plan, build]
+    uses: datalab-to/.github/.github/workflows/release-finish.yml@f61a818e5c8273381691bb8532f19f42749c0027
+    with:
+      tag: ${{ needs.plan.outputs.tag }}
+      notes: ${{ needs.plan.outputs.notes }}
+    permissions:
+      contents: write
