@@ -164,7 +164,9 @@ class Limits:
 
     time_limit_ms: int = 5000
     memory_limit_mb: int = 64
-    max_stack_kb: int = 256
+    # Note: 512 KB accommodates nested KaTeX expressions under Windows MSVC stack frames
+    # while staying below the 1 MB default Windows thread stack size.
+    max_stack_kb: int = 512
 
     def __post_init__(self) -> None:
         _check_positive_int("time_limit_ms", self.time_limit_ms)
