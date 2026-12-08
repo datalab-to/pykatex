@@ -1,43 +1,61 @@
-"""
-PyKaTeX - Fast KaTeX equation validation for Python.
+"""Standalone Python wrapper for KaTeX via QuickJS.
 
-This library provides strict KaTeX-compatible validation of LaTeX equations.
-It uses the actual KaTeX JavaScript library via QuickJS for 100% compatibility.
-
-Features:
-- Strict KaTeX conformance - same behavior as actual KaTeX
-- High performance batch validation (~15,000 equations/second)
-- Detailed error messages from KaTeX
-
-Usage:
-    from pykatex import validate, validate_batch, render_to_string
-
-    # Simple validation
-    is_valid, error = validate("E = mc^2")
-
-    # Batch validation (faster for many equations)
-    results = validate_batch(["x^2", "\\frac{a}{b}", "\\invalid"])
-
-    # Fast batch validation (parse only, ~4x faster)
-    results = validate_batch(equations, fast=True)
-
-    # Render to HTML string
-    html = render_to_string("E = mc^2", display_mode=True)
+Core API:
+    - ``render(tex, ...)``: render LaTeX to HTML and/or MathML (plus warnings).
+    - ``parse(tex, ...)``: parse LaTeX via ``katex.__parse`` into Python AST dicts.
+    - ``check(tex, ...)`` and ``check_batch(equations, ...)``: validate LaTeX
+      with strict warnings, safety limits, and multi-thread scaling.
+    - ``extract(text, ...)``: pure-Python math span extractor (importing
+      ``pykatex`` does not load QuickJS until a KaTeX function is called).
 """
 
-from .validator import (
+from __future__ import annotations
+
+from pykatex._compat import (
+    KaTeXPool,
     KaTeXValidator,
+    ValidationResult,
+    render_to_string,
     validate,
     validate_batch,
-    render_to_string,
-    ValidationResult,
+)
+from pykatex._extract import Span, extract
+from pykatex.core import (
+    BundleError,
+    CheckResult,
+    KaTeXError,
+    KaTeXWarning,
+    Limits,
+    Options,
+    RenderResult,
+    check,
+    check_batch,
+    parse,
+    render,
+    version,
 )
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
+
 __all__ = [
+    "BundleError",
+    "CheckResult",
+    "KaTeXError",
+    "KaTeXPool",
     "KaTeXValidator",
+    "KaTeXWarning",
+    "Limits",
+    "Options",
+    "RenderResult",
+    "Span",
+    "ValidationResult",
+    "check",
+    "check_batch",
+    "extract",
+    "parse",
+    "render",
+    "render_to_string",
     "validate",
     "validate_batch",
-    "render_to_string",
-    "ValidationResult",
+    "version",
 ]
