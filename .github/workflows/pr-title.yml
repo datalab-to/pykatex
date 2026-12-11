@@ -1,0 +1,14 @@
+# Throwaway test of datalab-to/.github#22; this PR will be closed.
+name: PR title
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, labeled, unlabeled]
+  push:
+    branches: [master]
+permissions: {}
+jobs:
+  title:
+    uses: datalab-to/.github/.github/workflows/pr-title.yml@ccdfc3daf17ca09de40c80cdc4326a524e255085
+    permissions:
+      contents: read
+      pull-requests: write
