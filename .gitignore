@@ -3,7 +3,8 @@ __pycache__/
 *.py[codz]
 *$py.class
 *.idea
-.claude
+.claude/*
+!.claude/skills
 
 # C extensions
 *.so
