@@ -12,6 +12,15 @@ Standalone Python wrapper for KaTeX via QuickJS (`quickjs-ng`), with no Node.js 
 - Enforces per-call time, memory, and stack limits so pathological inputs cannot crash workers; and
 - Includes a decoupled, pure-Python `extract` helper for pulling math spans out of Markdown, prose, and HTML without loading QuickJS.
 
+## Install
+
+```bash
+pip install datalab-pykatex
+```
+
+The package is `datalab-pykatex` on PyPI (`pykatex` there is an unrelated project); import it as
+`pykatex`.
+
 ## Quick Start
 
 ```python

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1 - 2026-12-17
+
+- Published to PyPI as `datalab-pykatex` (`pip install datalab-pykatex`); the import name is still
+  `pykatex`. The PyPI name `pykatex` belongs to an unrelated project.
+
 ## 0.2.0 - 2026-12-08
 
 - Switched from archived `quickjs` to `quickjs-ng>=0.18.0` and upgraded bundled KaTeX to 0.19.1 with `mhchem` support (`\ce{...}`, `\pu{...}`);

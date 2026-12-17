@@ -1,15 +1,19 @@
 # Merging a version bump to master is the release. When the version has no tag:
 #   1. plan: CHANGELOG.md must have a section for it (its notes become the GitHub release notes);
-#   2. build: test, then build the package to check it builds at that version;
-#   3. finish: create the v<version> tag at this commit and the GitHub release, with the
+#   2. build: test, then build the package once and keep the files as an artifact;
+#   3. publish: upload to PyPI as datalab-pykatex with trusted publishing, which names this file
+#      (release.yml) and the `pypi` environment; keep both names (files already on PyPI are
+#      skipped);
+#   4. finish: create the v<version> tag at this commit and the GitHub release, with the
 #      changelog notes followed by a list of the pull requests merged since the last release.
 # Any other push is a no-op, and manual runs work only on master.
 #
-# pykatex isn't on PyPI (the name belongs to another project), so nothing is uploaded; install
-# from a tag with `pip install git+https://github.com/datalab-to/pykatex@v<version>`.
+# If an upload fails partway, use "Re-run failed jobs" on the same run: it uploads the files
+# that were already built. A new run rebuilds them, and a rebuilt file can differ from the one
+# already on PyPI, which then rejects it.
 #
-# From datalab-to/.github's workflow-templates/release.yml, without the publish job; the plan and
-# finish steps are shared. The version comes from pyproject.toml.
+# From datalab-to/.github's workflow-templates/release.yml; the plan and finish steps are shared.
+# The version comes from pyproject.toml.
 name: Release
 
 on:
@@ -55,6 +59,7 @@ jobs:
       - name: Build
         run: uv build
 
+      # PyPI indexes the files by the version in their names, so it must be the one being released.
       - name: Check the built version
         env:
           VERSION: ${{ needs.plan.outputs.version }}
@@ -67,8 +72,36 @@ jobs:
             esac
           done
 
-  finish:
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: dist
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+          if-no-files-found: error
+
+  publish:
     needs: [plan, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The environment PyPI's trusted publisher names.
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: dist
+          path: dist/
+
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+
+      - name: Publish to PyPI
+        run: uv publish --trusted-publishing always --check-url https://pypi.org/simple/ dist/*
+
+  finish:
+    needs: [plan, publish]
     uses: datalab-to/.github/.github/workflows/release-finish.yml@f61a818e5c8273381691bb8532f19f42749c0027
     with:
       tag: ${{ needs.plan.outputs.tag }}
