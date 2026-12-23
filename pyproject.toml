@@ -1,6 +1,6 @@
 [project]
-name = "pykatex"
-version = "0.2.0"
+name = "datalab-pykatex"
+version = "0.2.1"
 description = "Fast, standalone Python wrapper for KaTeX via QuickJS"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -17,3 +17,8 @@ dev = [
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+# The distribution is datalab-pykatex (PyPI's `pykatex` belongs to another project); the import
+# name stays `pykatex`.
+[tool.hatch.build.targets.wheel]
+packages = ["pykatex"]

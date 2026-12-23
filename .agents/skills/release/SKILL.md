@@ -6,8 +6,8 @@ description: Prepare a release of this package - bump the version in pyproject.t
 # Preparing a release
 
 In this repo, merging a version bump to the default branch is the release. The Release workflow
-sees a version with no tag, then tests and builds the package, tags `v<version>` and creates the
-GitHub release. pykatex isn't on PyPI, so nothing is uploaded; users install from the tag. The
+sees a version with no tag, then tests and builds the package, uploads it to PyPI as
+`datalab-pykatex`, tags `v<version>` and creates the GitHub release. The
 release notes are the version's `CHANGELOG.md` section, followed by a list of the pull requests
 merged since the last release.
 

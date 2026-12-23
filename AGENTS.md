@@ -1,10 +1,9 @@
 # pykatex
 
 A standalone Python wrapper for KaTeX that runs it in QuickJS (`quickjs-ng`), with no Node.js or
-npm. It renders, parses and validates LaTeX math, and extracts math spans from text. It isn't on
-PyPI (the name belongs to another project): install from a tag with
-`pip install git+https://github.com/datalab-to/pykatex@v<version>`. User documentation: the
-README.
+npm. It renders, parses and validates LaTeX math, and extracts math spans from text. It's on PyPI
+as `datalab-pykatex` (`pykatex` there is another project); the import name is `pykatex`. User
+documentation: the README.
 
 ## Layout
 
